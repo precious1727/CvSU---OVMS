@@ -108,10 +108,12 @@ export default function App() {
     }
   }, []);
 
-  useEffect(() => {
+useEffect(() => {
     if (!currentUser) return;
     if (usingApi) {
       syncFromApi(token);
+      const poll = setInterval(() => syncFromApi(token), 5000);
+      return () => clearInterval(poll);
     } else {
       const mine = allLocalBookings.filter(
         (b) => b.visitorUsername === currentUser.username

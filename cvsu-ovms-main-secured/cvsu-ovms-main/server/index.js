@@ -379,9 +379,23 @@ app.post("/api/visitors", authenticateToken, (req, res) => {
     ]
   );
 
-  setSetting("nextTagNum", nextTagNum + 1);
+setSetting("nextTagNum", nextTagNum + 1);
   if (expectedId) {
-    execute("DELETE FROM expected_visits WHERE id = ?", [sanitizeString(expectedId, 40)]);
+    const cleanExpId = sanitizeString(expectedId, 40);
+    try {
+      execute("ALTER TABLE visitor_booking_links ADD COLUMN visitor_id TEXT DEFAULT NULL");
+    } catch {
+      // column already exists
+    }
+    try {
+      execute("UPDATE visitor_booking_links SET visitor_id = ? WHERE booking_id = ?", [
+        newVisitor.id,
+        cleanExpId,
+      ]);
+    } catch {
+      // ignore if visitor table not initialized yet
+    }
+    execute("DELETE FROM expected_visits WHERE id = ?", [cleanExpId]);
   }
 
   logAudit({

@@ -7,6 +7,7 @@ import {
   LOCKOUT_MINUTES,
   MAX_FAILED_ATTEMPTS,
   SESSION_EXPIRY_MINUTES,
+  computeVisitorIntegrityHash,
   hashPassword,
   maskId,
   maskPhone,
@@ -78,6 +79,12 @@ function ensureVisitorTables() {
     )`,
     []
   );
+
+  try {
+    execute("ALTER TABLE visitor_booking_links ADD COLUMN visitor_id TEXT DEFAULT NULL");
+  } catch {
+    // column already exists
+  }
 
   // Seed default demo visitor account with bcrypt-12 hash + 1 pre-registered appointment
   const existing = queryOne("SELECT id FROM visitor_accounts WHERE username = ?", [
@@ -380,7 +387,7 @@ export function registerVisitorRoutes(app) {
       [req.visitor.id]
     );
 
-    const bookings = [];
+const bookings = [];
     for (const link of links) {
       const exp = queryOne("SELECT * FROM expected_visits WHERE id = ?", [link.booking_id]);
       if (exp) {
@@ -411,6 +418,47 @@ export function registerVisitorRoutes(app) {
           status: "scheduled",
           integrityValid: expectedHash === link.integrity_hash,
           integrityHash: (link.integrity_hash || "").slice(0, 12),
+        });
+        continue;
+      }
+
+      // Appointment was checked in — fetch live On Campus / Completed status from visitors table
+      let vis = link.visitor_id
+        ? queryOne("SELECT * FROM visitors WHERE id = ?", [link.visitor_id])
+        : null;
+
+      // Fallback for visits checked in before this fix
+      if (!vis) {
+        vis = queryOne(
+          "SELECT * FROM visitors WHERE LOWER(name) = LOWER(?) AND time_in >= ? ORDER BY time_in DESC LIMIT 1",
+          [req.visitor.fullName, link.created_at]
+        );
+      }
+
+      if (vis) {
+        const expectedVisHash = computeVisitorIntegrityHash(vis);
+        bookings.push({
+          id: link.booking_id,
+          tag: vis.tag,
+          name: vis.name,
+          org: vis.org,
+          phone: maskPhone(vis.phone || link.phone),
+          category: vis.category,
+          idType: vis.id_type,
+          idNumber: maskId(vis.id_number),
+          office: vis.office,
+          host: vis.host,
+          visitDate: link.visit_date || String(vis.time_in || "").slice(0, 10),
+          scheduledTime: new Date(vis.time_in).toLocaleTimeString([], {
+            hour: "2-digit",
+            minute: "2-digit",
+            hour12: false,
+          }),
+          purpose: vis.purpose,
+          escort: Boolean(vis.escort),
+          status: vis.status, // "checked_in" (On Campus) | "checked_out" (Completed) | "denied"
+          integrityValid: expectedVisHash === vis.integrity_hash,
+          integrityHash: (vis.integrity_hash || "").slice(0, 12),
         });
       }
     }
